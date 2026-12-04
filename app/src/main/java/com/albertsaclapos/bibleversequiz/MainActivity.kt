@@ -91,6 +91,7 @@ fun MemorizationApp(verses: List<Verse>) {
     var createDialog by remember { mutableStateOf(false) }
     var exitDialog by remember { mutableStateOf(false) }
     var switchProfileDialog by remember { mutableStateOf(false) }
+    var deleteProfileDialog by remember { mutableStateOf(false) }
     var size by remember { mutableIntStateOf(25) }
     var questions by remember { mutableStateOf(emptyList<QuizQuestion>()) }
     var range by remember { mutableStateOf("") }
@@ -142,6 +143,16 @@ fun MemorizationApp(verses: List<Verse>) {
         }) { Text("Create") } },
         dismissButton = { TextButton(onClick = { createDialog = false }) { Text("Cancel") } }
     )
+    if (deleteProfileDialog) AlertDialog(
+        onDismissRequest = { deleteProfileDialog = false },
+        title = { Text("Delete profile?") },
+        text = { Text("This will permanently delete " + (profile?.name ?: "this profile") + " and its quiz statistics on this device.") },
+        confirmButton = { TextButton(onClick = {
+            val remaining = profiles.filterNot { it.id == activeId }
+            save(remaining, null); activeId = null; questions = emptyList(); index = 0; remembered = 0; forgotten = 0; missed = emptyList(); revealed = false; deleteProfileDialog = false; page = "profiles"
+        }) { Text("Delete profile", color = Color.Red) } },
+        dismissButton = { TextButton(onClick = { deleteProfileDialog = false }) { Text("Cancel") } }
+    )
     if (switchProfileDialog) AlertDialog(
         onDismissRequest = { switchProfileDialog = false },
         title = { Text("Switch profile?") },
@@ -177,6 +188,7 @@ fun MemorizationApp(verses: List<Verse>) {
             if (questions.isNotEmpty() && index < questions.size) OutlinedButton(onClick = { page = "quiz" }, modifier = Modifier.fillMaxWidth()) { Text("Resume quiz (" + (index + 1) + "/" + questions.size + ")") }
             OutlinedButton(onClick = { page = "stats" }, modifier = Modifier.fillMaxWidth()) { Text("Memory statistics") }
             OutlinedButton(onClick = { if (questions.isNotEmpty() && index < questions.size) switchProfileDialog = true else page = "profiles" }, modifier = Modifier.fillMaxWidth()) { Text("Switch profile") }
+            TextButton(onClick = { deleteProfileDialog = true }) { Text("Delete this profile", color = Color.Red) }
         }
         "sizes" -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = { page = "home" }) { Text("← Back") }
@@ -209,7 +221,6 @@ fun MemorizationApp(verses: List<Verse>) {
                 Text("Remember the Bible reference", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
                 if (current != null) {
-                    Text(current.variant.translation, color = Color.LightGray, style = MaterialTheme.typography.labelMedium)
                     Card(Modifier.fillMaxWidth().heightIn(max = 380.dp), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                         Text(current.variant.text, Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), color = Color.Black, style = MaterialTheme.typography.bodyLarge)
                     }
@@ -224,8 +235,8 @@ fun MemorizationApp(verses: List<Verse>) {
                 Spacer(Modifier.height(10.dp))
                 if (!revealed) Button(onClick = { revealed = true }, Modifier.fillMaxWidth().height(54.dp)) { Text("Reveal Answer") }
                 else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { answer(true) }, Modifier.weight(1f).height(54.dp)) { Text("Remembered") }
-                    OutlinedButton(onClick = { answer(false) }, Modifier.weight(1f).height(54.dp)) { Text("Forgot") }
+                    Button(onClick = { answer(true) }, Modifier.weight(1f).height(54.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32), contentColor = Color.White)) { Text("Remembered") }
+                    Button(onClick = { answer(false) }, Modifier.weight(1f).height(54.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828), contentColor = Color.White)) { Text("Forgot") }
                 }
             }
         }
@@ -268,11 +279,6 @@ fun MemorizationApp(verses: List<Verse>) {
                     val a = subset.sumOf { it.attempts }; val m = subset.sumOf { it.remembered }
                     if (a > 0) Text(first.toString() + "–" + (first + n - 1) + ": " + (m * 100 / a) + "% (" + m + "/" + a + ")")
                 }
-            }
-            Text("Per-verse retention", style = MaterialTheme.typography.titleMedium)
-            profile?.stats?.toSortedMap()?.forEach { (id, s) ->
-                val v = verses.firstOrNull { it.id == id }
-                if (v != null) Text(v.reference + ": " + s.remembered + "/" + s.attempts + " remembered (" + (if (s.attempts == 0) 0 else s.remembered * 100 / s.attempts) + "%)")
             }
         }
     }
