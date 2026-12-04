@@ -242,7 +242,7 @@ fun MemorizationApp(verses: List<Verse>) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { exitDialog = true }) { Text("← Back") }
                     Text((index + 1).toString() + " / " + questions.size)
-                    Text(formatDuration(elapsedMillis + if (timerStartedAt > 0L) (System.currentTimeMillis() - timerStartedAt).coerceAtLeast(0L) else 0L))
+                    Text("Time: " + formatDuration(elapsedMillis + if (timerStartedAt > 0L) (System.currentTimeMillis() - timerStartedAt).coerceAtLeast(0L) else 0L) + timerTick.toLong().let { if (it == Long.MIN_VALUE) "" else "" })
                 }
                 Text("Remember the Bible reference", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
