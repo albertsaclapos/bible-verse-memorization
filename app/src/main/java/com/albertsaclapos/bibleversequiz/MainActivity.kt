@@ -1,7 +1,6 @@
 package com.albertsaclapos.bibleversequiz
 
 import android.os.Bundle
-import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -12,8 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
-import java.io.ByteArrayInputStream
-import java.util.zip.GZIPInputStream
 
 data class VerseVariant(
     val translation: String,
@@ -31,10 +28,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val verses = try {
-            val encoded = assets.open("verses.json.gz.b64").bufferedReader().use { it.readText() }
-            val compressed = Base64.decode(encoded, Base64.DEFAULT)
-            val jsonText = GZIPInputStream(ByteArrayInputStream(compressed)).bufferedReader().use { it.readText() }
-            val json = JSONArray(jsonText)
+            val json = JSONArray(assets.open("verses.json").bufferedReader().use { it.readText() })
             (0 until json.length()).map { i ->
                 val item = json.getJSONObject(i)
                 val variantsJson = item.getJSONArray("variants")
