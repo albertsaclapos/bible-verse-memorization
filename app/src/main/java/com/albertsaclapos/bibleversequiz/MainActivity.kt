@@ -1,6 +1,7 @@
 package com.albertsaclapos.bibleversequiz
 
 import android.os.Bundle
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -11,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
+import java.io.ByteArrayInputStream
+import java.util.zip.GZIPInputStream
 
 data class VerseVariant(
     val translation: String,
@@ -28,24 +31,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val verses = try {
-            val json = JSONArray(assets.open("verses.json").bufferedReader().readText())
+            val encoded = assets.open("verses.json.gz.b64").bufferedReader().use { it.readText() }
+            val compressed = Base64.decode(encoded, Base64.DEFAULT)
+            val jsonText = GZIPInputStream(ByteArrayInputStream(compressed)).bufferedReader().use { it.readText() }
+            val json = JSONArray(jsonText)
             (0 until json.length()).map { i ->
                 val item = json.getJSONObject(i)
-                val variantsJson = item.optJSONArray("variants")
-                val variants = if (variantsJson != null) {
-                    (0 until variantsJson.length()).map { j ->
-                        val variant = variantsJson.getJSONObject(j)
-                        VerseVariant(
-                            variant.optString("translation", "Ang Dating Biblia"),
-                            variant.getString("text")
-                        )
-                    }
-                } else {
-                    listOf(
-                        VerseVariant(
-                            item.optString("translation", "Ang Dating Biblia"),
-                            item.getString("text")
-                        )
+                val variantsJson = item.getJSONArray("variants")
+                val variants = (0 until variantsJson.length()).map { j ->
+                    val variant = variantsJson.getJSONObject(j)
+                    VerseVariant(
+                        variant.optString("translation", "Ang Dating Biblia"),
+                        variant.getString("text")
                     )
                 }
                 Verse(
