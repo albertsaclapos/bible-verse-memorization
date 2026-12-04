@@ -18,12 +18,22 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import kotlinx.coroutines.delay
 
 data class VerseVariant(val translation: String, val text: String)
 data class Verse(val id: Int, val reference: String, val variants: List<VerseVariant>)
 data class QuizQuestion(val verse: Verse, val variant: VerseVariant)
 data class VerseStats(val attempts: Int = 0, val remembered: Int = 0)
-data class QuizRecord(val range: String, val total: Int, val remembered: Int, val date: Long)
+data class QuizRecord(val range: String, val total: Int, val remembered: Int, val date: Long, val durationMillis: Long = 0L)
+
+private fun formatDuration(millis: Long): String {
+    val totalSeconds = (millis / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0) String.format("%d:%02d:%02d", hours, minutes, seconds)
+    else String.format("%02d:%02d", minutes, seconds)
+}
 data class UserProfile(val id: String, val name: String, val stats: Map<Int, VerseStats> = emptyMap(), val history: List<QuizRecord> = emptyList())
 
 private fun readProfiles(context: Context): List<UserProfile> = try {
@@ -36,7 +46,7 @@ private fun readProfiles(context: Context): List<UserProfile> = try {
         val h = o.optJSONArray("history") ?: JSONArray()
         val history = (0 until h.length()).map { j ->
             val v = h.getJSONObject(j)
-            QuizRecord(v.optString("range"), v.optInt("total"), v.optInt("remembered"), v.optLong("date"))
+            QuizRecord(v.optString("range"), v.optInt("total"), v.optInt("remembered"), v.optLong("date"), v.optLong("durationMillis", 0L))
         }
         UserProfile(o.getString("id"), o.getString("name"), stats, history)
     }
@@ -48,7 +58,7 @@ private fun writeProfiles(context: Context, profiles: List<UserProfile>, active:
         val s = JSONObject()
         p.stats.forEach { (id, v) -> s.put(id.toString(), JSONObject().put("attempts", v.attempts).put("remembered", v.remembered)) }
         val h = JSONArray()
-        p.history.forEach { v -> h.put(JSONObject().put("range", v.range).put("total", v.total).put("remembered", v.remembered).put("date", v.date)) }
+        p.history.forEach { v -> h.put(JSONObject().put("range", v.range).put("total", v.total).put("remembered", v.remembered).put("date", v.date).put("durationMillis", v.durationMillis)) }
         a.put(JSONObject().put("id", p.id).put("name", p.name).put("stats", s).put("history", h))
     }
     context.getSharedPreferences("bible_quiz", Context.MODE_PRIVATE).edit().putString("profiles", a.toString()).putString("active", active).apply()
@@ -100,6 +110,9 @@ fun MemorizationApp(verses: List<Verse>) {
     var forgotten by remember { mutableIntStateOf(0) }
     var missed by remember { mutableStateOf(emptyList<QuizQuestion>()) }
     var revealed by remember { mutableStateOf(false) }
+    var elapsedMillis by remember { mutableLongStateOf(0L) }
+    var timerStartedAt by remember { mutableLongStateOf(0L) }
+    var timerTick by remember { mutableIntStateOf(0) }
 
     fun save(list: List<UserProfile>, active: String? = activeId) {
         profiles = list
@@ -113,7 +126,7 @@ fun MemorizationApp(verses: List<Verse>) {
         questions = verses.filter { it.id in start..(start + count - 1) }.sortedBy { it.id }.shuffled()
             .map { QuizQuestion(it, it.variants.first()) }
         range = start.toString() + "–" + (start + count - 1)
-        index = 0; remembered = 0; forgotten = 0; missed = emptyList(); revealed = false; page = "quiz"
+        index = 0; remembered = 0; forgotten = 0; missed = emptyList(); revealed = false; elapsedMillis = 0L; timerStartedAt = System.currentTimeMillis(); page = "quiz"
     }
     fun answer(ok: Boolean) {
         val q = questions.getOrNull(index) ?: return
@@ -125,8 +138,17 @@ fun MemorizationApp(verses: List<Verse>) {
         changeProfile { it.copy(stats = stats) }
         index = next; revealed = false
         if (next >= questions.size) {
-            changeProfile { it.copy(history = it.history + QuizRecord(range, questions.size, remembered, System.currentTimeMillis())) }
+            val finalDuration = elapsedMillis + (System.currentTimeMillis() - timerStartedAt).coerceAtLeast(0L)
+            elapsedMillis = finalDuration; timerStartedAt = 0L
+            changeProfile { it.copy(history = it.history + QuizRecord(range, questions.size, remembered, System.currentTimeMillis(), finalDuration)) }
             page = "results"
+        }
+    }
+
+    LaunchedEffect(page, timerStartedAt) {
+        while (page == "quiz" && timerStartedAt > 0L) {
+            delay(1000L)
+            timerTick++
         }
     }
 
@@ -164,7 +186,10 @@ fun MemorizationApp(verses: List<Verse>) {
         onDismissRequest = { exitDialog = false },
         title = { Text("Pause quiz?") },
         text = { Text("Your quiz will remain available on the home screen while the app stays open.") },
-        confirmButton = { TextButton(onClick = { exitDialog = false; page = "home" }) { Text("Pause quiz") } },
+        confirmButton = { TextButton(onClick = {
+            if (timerStartedAt > 0L) elapsedMillis += (System.currentTimeMillis() - timerStartedAt).coerceAtLeast(0L)
+            timerStartedAt = 0L; exitDialog = false; page = "home"
+        }) { Text("Pause quiz") } },
         dismissButton = { TextButton(onClick = { exitDialog = false }) { Text("Continue") } }
     )
 
@@ -185,7 +210,7 @@ fun MemorizationApp(verses: List<Verse>) {
             Text("Profile: " + (profile?.name ?: ""))
             Spacer(Modifier.height(24.dp))
             Button(onClick = { page = "sizes" }, modifier = Modifier.fillMaxWidth()) { Text("Start new quiz") }
-            if (questions.isNotEmpty() && index < questions.size) OutlinedButton(onClick = { page = "quiz" }, modifier = Modifier.fillMaxWidth()) { Text("Resume quiz (" + (index + 1) + "/" + questions.size + ")") }
+            if (questions.isNotEmpty() && index < questions.size) OutlinedButton(onClick = { timerStartedAt = System.currentTimeMillis(); page = "quiz" }, modifier = Modifier.fillMaxWidth()) { Text("Resume quiz (" + (index + 1) + "/" + questions.size + ")") }
             OutlinedButton(onClick = { page = "stats" }, modifier = Modifier.fillMaxWidth()) { Text("Memory statistics") }
             OutlinedButton(onClick = { if (questions.isNotEmpty() && index < questions.size) switchProfileDialog = true else page = "profiles" }, modifier = Modifier.fillMaxWidth()) { Text("Switch profile") }
             TextButton(onClick = { deleteProfileDialog = true }) { Text("Delete this profile", color = Color.Red) }
@@ -217,6 +242,7 @@ fun MemorizationApp(verses: List<Verse>) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { exitDialog = true }) { Text("← Back") }
                     Text((index + 1).toString() + " / " + questions.size)
+                    Text(formatDuration(elapsedMillis + if (timerStartedAt > 0L) (System.currentTimeMillis() - timerStartedAt).coerceAtLeast(0L) else 0L))
                 }
                 Text("Remember the Bible reference", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
@@ -246,6 +272,7 @@ fun MemorizationApp(verses: List<Verse>) {
             Text("Remembered: " + remembered)
             Text("Forgot: " + forgotten)
             Text("Accuracy: " + (if (questions.isEmpty()) 0 else remembered * 100 / questions.size) + "%")
+            Text("Time taken: " + formatDuration(elapsedMillis))
             Text("Verses to review", style = MaterialTheme.typography.titleMedium)
             missed.forEach { q ->
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.fillMaxWidth()) {
@@ -269,7 +296,7 @@ fun MemorizationApp(verses: List<Verse>) {
             Text("Total answers: " + attempts)
             Text("Quiz history", style = MaterialTheme.typography.titleMedium)
             profile?.history?.asReversed()?.take(30)?.forEach { r ->
-                Text(r.range + " • " + r.remembered + "/" + r.total + " remembered • " + (if (r.total == 0) 0 else r.remembered * 100 / r.total) + "%")
+                Text(r.range + " • " + r.remembered + "/" + r.total + " remembered • " + (if (r.total == 0) 0 else r.remembered * 100 / r.total) + "% • " + formatDuration(r.durationMillis))
             }
             Text("Accuracy by numbered range", style = MaterialTheme.typography.titleMedium)
             listOf(25, 50, 100, 500).forEach { n ->
