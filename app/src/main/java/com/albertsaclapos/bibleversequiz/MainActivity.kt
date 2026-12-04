@@ -23,6 +23,11 @@ data class Verse(
     val variants: List<VerseVariant>
 )
 
+data class QuizQuestion(
+    val verse: Verse,
+    val variant: VerseVariant
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,12 +44,8 @@ class MainActivity : ComponentActivity() {
                         variant.getString("text")
                     )
                 }
-                Verse(
-                    item.getInt("id"),
-                    item.getString("reference"),
-                    variants
-                )
-            }
+                Verse(item.getInt("id"), item.getString("reference"), variants)
+            }.filter { it.variants.isNotEmpty() }
         } catch (_: Exception) {
             emptyList()
         }
@@ -59,110 +60,125 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun QuizScreen(verses: List<Verse>) {
-    var selectedCount by remember { mutableIntStateOf(10) }
-    var questions by remember { mutableStateOf(emptyList<Verse>()) }
+    var selectedCount by remember { mutableIntStateOf(25) }
+    var questions by remember { mutableStateOf(emptyList<QuizQuestion>()) }
     var index by remember { mutableIntStateOf(0) }
-    var answer by remember { mutableStateOf("") }
-    var score by remember { mutableIntStateOf(0) }
-    var checked by remember { mutableStateOf(false) }
-    var finished by remember { mutableStateOf(false) }
+    var remembered by remember { mutableIntStateOf(0) }
+    var forgotten by remember { mutableIntStateOf(0) }
+    var forgottenQuestions by remember { mutableStateOf(emptyList<QuizQuestion>()) }
+    var revealed by remember { mutableStateOf(false) }
     var started by remember { mutableStateOf(false) }
+    var finished by remember { mutableStateOf(false) }
 
     val current = questions.getOrNull(index)
-    fun normalize(value: String) = value.trim().replace(Regex("\\s+"), " ")
-    val correct = current?.variants?.any {
-        normalize(it.text).equals(normalize(answer), ignoreCase = true)
-    } == true
+    val questionOptions = listOf(25, 50, 100, -1)
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("Bible Verse Memorization", style = MaterialTheme.typography.headlineMedium)
-        Text("Practice remembering Bible verses.")
+        Text("Read the verse, try to remember its Bible reference, then reveal the answer.")
 
         if (!started) {
             Text("Choose the number of verses", style = MaterialTheme.typography.titleMedium)
-
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(10, 25, 50).forEach { count ->
+                questionOptions.forEach { count ->
+                    val label = if (count == -1) "All" else count.toString()
                     FilterChip(
                         selected = selectedCount == count,
                         onClick = { selectedCount = count },
-                        label = { Text("$count") }
+                        enabled = if (count == -1) verses.isNotEmpty() else verses.size >= count,
+                        label = { Text(label) }
                     )
                 }
             }
-
-            Text("${verses.size} verses currently in your database.")
-
+            Text("${verses.size} verses available.")
             Button(
                 onClick = {
-                    questions = verses.shuffled().take(selectedCount)
+                    val amount = if (selectedCount == -1) verses.size else selectedCount
+                    questions = verses.shuffled().take(amount).map { verse ->
+                        QuizQuestion(verse, verse.variants.first())
+                    }
                     index = 0
-                    score = 0
-                    answer = ""
-                    checked = false
+                    remembered = 0
+                    forgotten = 0
+                    forgottenQuestions = emptyList()
+                    revealed = false
                     finished = false
                     started = true
                 },
-                enabled = verses.size >= selectedCount
+                enabled = verses.isNotEmpty() && (selectedCount == -1 || verses.size >= selectedCount)
             ) {
                 Text("Start quiz")
             }
-
-            if (verses.size < selectedCount) {
-                Text("Your database needs at least $selectedCount verses to start this quiz.")
-            }
         } else if (finished) {
             Text("Quiz completed!", style = MaterialTheme.typography.headlineSmall)
-            Text("Your score: $score / ${questions.size}")
+            Text("Score: $remembered / ${questions.size}", style = MaterialTheme.typography.titleLarge)
+            Text("Remembered: $remembered")
+            Text("Forgot: $forgotten")
+
+            if (forgottenQuestions.isNotEmpty()) {
+                Text("Verses to review", style = MaterialTheme.typography.titleMedium)
+                forgottenQuestions.forEach { item ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(item.verse.reference, style = MaterialTheme.typography.titleMedium)
+                            Text(item.variant.translation, style = MaterialTheme.typography.labelMedium)
+                            Text(item.variant.text)
+                        }
+                    }
+                }
+            } else {
+                Text("Great work! You remembered every verse.")
+            }
             Button(onClick = { started = false }) {
                 Text("Back to menu")
             }
         } else if (current != null) {
             Text("Question ${index + 1} of ${questions.size}")
-            Text("Score: $score")
-            Text(current.reference, style = MaterialTheme.typography.headlineSmall)
-            Text(
-                current.variants.map { it.translation }.distinct().joinToString(" / "),
-                style = MaterialTheme.typography.bodySmall
-            )
-
-            OutlinedTextField(
-                value = answer,
-                onValueChange = { if (!checked) answer = it },
-                label = { Text("Type the verse here") },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 4,
-                enabled = !checked
-            )
-
-            if (checked) {
-                Text(if (correct) "Correct!" else "Not quite. Here are the accepted verse versions:")
-                if (!correct) {
-                    current.variants.forEach { variant ->
-                        Text(variant.translation, style = MaterialTheme.typography.labelMedium)
-                        Text(variant.text)
-                    }
-                }
+            Text("Remembered: $remembered    Forgot: $forgotten")
+            Text(current.variant.translation, style = MaterialTheme.typography.labelMedium)
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    current.variant.text,
+                    modifier = Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.bodyLarge
+                )
             }
 
-            Button(
-                onClick = {
-                    if (!checked) {
-                        if (correct) score++
-                        checked = true
-                    } else {
-                        index++
-                        answer = ""
-                        checked = false
-                        if (index >= questions.size) finished = true
+            if (revealed) {
+                Text("Correct Bible reference:", style = MaterialTheme.typography.labelLarge)
+                Text(current.verse.reference, style = MaterialTheme.typography.headlineSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = {
+                            remembered++
+                            index++
+                            revealed = false
+                            if (index >= questions.size) finished = true
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Remembered")
                     }
-                },
-                enabled = checked || answer.isNotBlank()
-            ) {
-                Text(if (checked) "Next" else "Check answer")
+                    OutlinedButton(
+                        onClick = {
+                            forgotten++
+                            forgottenQuestions = forgottenQuestions + current
+                            index++
+                            revealed = false
+                            if (index >= questions.size) finished = true
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Forgot")
+                    }
+                }
+            } else {
+                Button(onClick = { revealed = true }) {
+                    Text("Reveal Answer")
+                }
             }
         }
     }
