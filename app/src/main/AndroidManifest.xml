@@ -2,7 +2,8 @@
     <application
         android:allowBackup="true"
         android:label="Bible Verse Memorization"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:icon="@drawable/ic_launcher"
+        android:theme="@android:style/Theme.Material.NoActionBar"
         android:supportsRtl="true">
         <activity
             android:name=".MainActivity"
