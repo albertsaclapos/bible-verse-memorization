@@ -12,11 +12,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 
+data class VerseVariant(
+    val translation: String,
+    val text: String
+)
+
 data class Verse(
     val id: Int,
     val reference: String,
-    val translation: String,
-    val text: String
+    val variants: List<VerseVariant>
 )
 
 class MainActivity : ComponentActivity() {
@@ -27,11 +31,27 @@ class MainActivity : ComponentActivity() {
             val json = JSONArray(assets.open("verses.json").bufferedReader().readText())
             (0 until json.length()).map { i ->
                 val item = json.getJSONObject(i)
+                val variantsJson = item.optJSONArray("variants")
+                val variants = if (variantsJson != null) {
+                    (0 until variantsJson.length()).map { j ->
+                        val variant = variantsJson.getJSONObject(j)
+                        VerseVariant(
+                            variant.optString("translation", "Ang Dating Biblia"),
+                            variant.getString("text")
+                        )
+                    }
+                } else {
+                    listOf(
+                        VerseVariant(
+                            item.optString("translation", "Ang Dating Biblia"),
+                            item.getString("text")
+                        )
+                    )
+                }
                 Verse(
                     item.getInt("id"),
                     item.getString("reference"),
-                    item.optString("translation", "Ang Dating Biblia"),
-                    item.getString("text")
+                    variants
                 )
             }
         } catch (_: Exception) {
@@ -58,8 +78,10 @@ fun QuizScreen(verses: List<Verse>) {
     var started by remember { mutableStateOf(false) }
 
     val current = questions.getOrNull(index)
-    val correct = current?.text?.trim()?.replace(Regex("\\s+"), " ")
-        ?.equals(answer.trim().replace(Regex("\\s+"), " "), ignoreCase = true) == true
+    fun normalize(value: String) = value.trim().replace(Regex("\\s+"), " ")
+    val correct = current?.variants?.any {
+        normalize(it.text).equals(normalize(answer), ignoreCase = true)
+    } == true
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -111,7 +133,10 @@ fun QuizScreen(verses: List<Verse>) {
             Text("Question ${index + 1} of ${questions.size}")
             Text("Score: $score")
             Text(current.reference, style = MaterialTheme.typography.headlineSmall)
-            Text(current.translation, style = MaterialTheme.typography.bodySmall)
+            Text(
+                current.variants.map { it.translation }.distinct().joinToString(" / "),
+                style = MaterialTheme.typography.bodySmall
+            )
 
             OutlinedTextField(
                 value = answer,
@@ -123,8 +148,13 @@ fun QuizScreen(verses: List<Verse>) {
             )
 
             if (checked) {
-                Text(if (correct) "Correct!" else "Not quite. Here's the correct verse:")
-                if (!correct) Text(current.text)
+                Text(if (correct) "Correct!" else "Not quite. Here are the accepted verse versions:")
+                if (!correct) {
+                    current.variants.forEach { variant ->
+                        Text(variant.translation, style = MaterialTheme.typography.labelMedium)
+                        Text(variant.text)
+                    }
+                }
             }
 
             Button(
