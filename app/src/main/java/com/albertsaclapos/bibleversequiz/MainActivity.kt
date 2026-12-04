@@ -90,6 +90,7 @@ fun MemorizationApp(verses: List<Verse>) {
     var name by remember { mutableStateOf("") }
     var createDialog by remember { mutableStateOf(false) }
     var exitDialog by remember { mutableStateOf(false) }
+    var switchProfileDialog by remember { mutableStateOf(false) }
     var size by remember { mutableIntStateOf(25) }
     var questions by remember { mutableStateOf(emptyList<QuizQuestion>()) }
     var range by remember { mutableStateOf("") }
@@ -141,6 +142,13 @@ fun MemorizationApp(verses: List<Verse>) {
         }) { Text("Create") } },
         dismissButton = { TextButton(onClick = { createDialog = false }) { Text("Cancel") } }
     )
+    if (switchProfileDialog) AlertDialog(
+        onDismissRequest = { switchProfileDialog = false },
+        title = { Text("Switch profile?") },
+        text = { Text("You have a paused quiz. Switching profiles will discard that unfinished quiz so its answers cannot be saved to the wrong profile.") },
+        confirmButton = { TextButton(onClick = { switchProfileDialog = false; questions = emptyList(); index = 0; remembered = 0; forgotten = 0; missed = emptyList(); revealed = false; page = "profiles" }) { Text("Discard and switch") } },
+        dismissButton = { TextButton(onClick = { switchProfileDialog = false }) { Text("Keep quiz") } }
+    )
     if (exitDialog) AlertDialog(
         onDismissRequest = { exitDialog = false },
         title = { Text("Pause quiz?") },
@@ -168,7 +176,7 @@ fun MemorizationApp(verses: List<Verse>) {
             Button(onClick = { page = "sizes" }, modifier = Modifier.fillMaxWidth()) { Text("Start new quiz") }
             if (questions.isNotEmpty() && index < questions.size) OutlinedButton(onClick = { page = "quiz" }, modifier = Modifier.fillMaxWidth()) { Text("Resume quiz (" + (index + 1) + "/" + questions.size + ")") }
             OutlinedButton(onClick = { page = "stats" }, modifier = Modifier.fillMaxWidth()) { Text("Memory statistics") }
-            OutlinedButton(onClick = { page = "profiles" }, modifier = Modifier.fillMaxWidth()) { Text("Switch profile") }
+            OutlinedButton(onClick = { if (questions.isNotEmpty() && index < questions.size) switchProfileDialog = true else page = "profiles" }, modifier = Modifier.fillMaxWidth()) { Text("Switch profile") }
         }
         "sizes" -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = { page = "home" }) { Text("← Back") }
