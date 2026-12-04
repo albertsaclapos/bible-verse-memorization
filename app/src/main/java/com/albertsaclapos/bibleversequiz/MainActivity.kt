@@ -1,184 +1,270 @@
 package com.albertsaclapos.bibleversequiz
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
 
-data class VerseVariant(
-    val translation: String,
-    val text: String
-)
+data class VerseVariant(val translation: String, val text: String)
+data class Verse(val id: Int, val reference: String, val variants: List<VerseVariant>)
+data class QuizQuestion(val verse: Verse, val variant: VerseVariant)
+data class VerseStats(val attempts: Int = 0, val remembered: Int = 0)
+data class QuizRecord(val range: String, val total: Int, val remembered: Int, val date: Long)
+data class UserProfile(val id: String, val name: String, val stats: Map<Int, VerseStats> = emptyMap(), val history: List<QuizRecord> = emptyList())
 
-data class Verse(
-    val id: Int,
-    val reference: String,
-    val variants: List<VerseVariant>
-)
+private fun readProfiles(context: Context): List<UserProfile> = try {
+    val a = JSONArray(context.getSharedPreferences("bible_quiz", 0).getString("profiles", "[]"))
+    (0 until a.length()).map { i ->
+        val o = a.getJSONObject(i)
+        val s = o.optJSONObject("stats") ?: JSONObject()
+        val stats = mutableMapOf<Int, VerseStats>()
+        s.keys().forEach { k -> val v = s.getJSONObject(k); stats[k.toInt()] = VerseStats(v.optInt("attempts"), v.optInt("remembered")) }
+        val h = o.optJSONArray("history") ?: JSONArray()
+        val history = (0 until h.length()).map { j ->
+            val v = h.getJSONObject(j)
+            QuizRecord(v.optString("range"), v.optInt("total"), v.optInt("remembered"), v.optLong("date"))
+        }
+        UserProfile(o.getString("id"), o.getString("name"), stats, history)
+    }
+} catch (_: Exception) { emptyList() }
 
-data class QuizQuestion(
-    val verse: Verse,
-    val variant: VerseVariant
-)
+private fun writeProfiles(context: Context, profiles: List<UserProfile>, active: String?) {
+    val a = JSONArray()
+    profiles.forEach { p ->
+        val s = JSONObject()
+        p.stats.forEach { (id, v) -> s.put(id.toString(), JSONObject().put("attempts", v.attempts).put("remembered", v.remembered)) }
+        val h = JSONArray()
+        p.history.forEach { v -> h.put(JSONObject().put("range", v.range).put("total", v.total).put("remembered", v.remembered).put("date", v.date)) }
+        a.put(JSONObject().put("id", p.id).put("name", p.name).put("stats", s).put("history", h))
+    }
+    context.getSharedPreferences("bible_quiz", Context.MODE_PRIVATE).edit().putString("profiles", a.toString()).putString("active", active).apply()
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         val verses = try {
-            val json = JSONArray(assets.open("verses.json").bufferedReader().use { it.readText() })
-            (0 until json.length()).map { i ->
-                val item = json.getJSONObject(i)
-                val variantsJson = item.getJSONArray("variants")
-                val variants = (0 until variantsJson.length()).map { j ->
-                    val variant = variantsJson.getJSONObject(j)
-                    VerseVariant(
-                        variant.optString("translation", "Ang Dating Biblia"),
-                        variant.getString("text")
-                    )
+            val a = JSONArray(assets.open("verses.json").bufferedReader().use { it.readText() })
+            (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                val v = o.getJSONArray("variants")
+                val variants = (0 until v.length()).map { j ->
+                    val item = v.getJSONObject(j)
+                    VerseVariant(item.optString("translation", "Ang Dating Biblia"), item.getString("text"))
                 }
-                Verse(item.getInt("id"), item.getString("reference"), variants)
+                Verse(o.getInt("id"), o.getString("reference"), variants)
             }.filter { it.variants.isNotEmpty() }
-        } catch (_: Exception) {
-            emptyList()
-        }
-
+        } catch (_: Exception) { emptyList() }
         setContent {
-            MaterialTheme {
-                QuizScreen(verses)
+            MaterialTheme(colorScheme = darkColorScheme(
+                background = Color.Black, surface = Color(0xFF151515), primary = Color.White,
+                onPrimary = Color.Black, onBackground = Color.White, onSurface = Color.White
+            )) {
+                Surface(Modifier.fillMaxSize(), color = Color.Black) { MemorizationApp(verses) }
             }
         }
     }
 }
 
 @Composable
-fun QuizScreen(verses: List<Verse>) {
-    var selectedCount by remember { mutableIntStateOf(25) }
+fun MemorizationApp(verses: List<Verse>) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var profiles by remember { mutableStateOf(readProfiles(context)) }
+    var activeId by remember { mutableStateOf(context.getSharedPreferences("bible_quiz", 0).getString("active", null)) }
+    val profile = profiles.firstOrNull { it.id == activeId }
+    var page by remember { mutableStateOf(if (profile == null) "profiles" else "home") }
+    var name by remember { mutableStateOf("") }
+    var createDialog by remember { mutableStateOf(false) }
+    var exitDialog by remember { mutableStateOf(false) }
+    var size by remember { mutableIntStateOf(25) }
     var questions by remember { mutableStateOf(emptyList<QuizQuestion>()) }
+    var range by remember { mutableStateOf("") }
     var index by remember { mutableIntStateOf(0) }
     var remembered by remember { mutableIntStateOf(0) }
     var forgotten by remember { mutableIntStateOf(0) }
-    var forgottenQuestions by remember { mutableStateOf(emptyList<QuizQuestion>()) }
+    var missed by remember { mutableStateOf(emptyList<QuizQuestion>()) }
     var revealed by remember { mutableStateOf(false) }
-    var started by remember { mutableStateOf(false) }
-    var finished by remember { mutableStateOf(false) }
 
-    val current = questions.getOrNull(index)
-    val questionOptions = listOf(25, 50, 100, -1)
+    fun save(list: List<UserProfile>, active: String? = activeId) {
+        profiles = list
+        writeProfiles(context, list, active)
+    }
+    fun changeProfile(block: (UserProfile) -> UserProfile) {
+        val p = profile ?: return
+        save(profiles.map { if (it.id == p.id) block(it) else it })
+    }
+    fun start(start: Int, count: Int) {
+        questions = verses.filter { it.id in start..(start + count - 1) }.sortedBy { it.id }.shuffled()
+            .map { QuizQuestion(it, it.variants.first()) }
+        range = start.toString() + "–" + (start + count - 1)
+        index = 0; remembered = 0; forgotten = 0; missed = emptyList(); revealed = false; page = "quiz"
+    }
+    fun answer(ok: Boolean) {
+        val q = questions.getOrNull(index) ?: return
+        val p = profile ?: return
+        val old = p.stats[q.verse.id] ?: VerseStats()
+        val stats = p.stats + (q.verse.id to VerseStats(old.attempts + 1, old.remembered + if (ok) 1 else 0))
+        if (ok) remembered++ else { forgotten++; missed = missed + q }
+        val next = index + 1
+        changeProfile { it.copy(stats = stats) }
+        index = next; revealed = false
+        if (next >= questions.size) {
+            changeProfile { it.copy(history = it.history + QuizRecord(range, questions.size, remembered, System.currentTimeMillis())) }
+            page = "results"
+        }
+    }
 
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Text("Bible Verse Memorization", style = MaterialTheme.typography.headlineMedium)
-        Text("Read the verse, try to remember its Bible reference, then reveal the answer.")
+    BackHandler(enabled = page == "quiz") { exitDialog = true }
+    if (createDialog) AlertDialog(
+        onDismissRequest = { createDialog = false },
+        title = { Text("Create profile") },
+        text = { OutlinedTextField(name, { name = it }, label = { Text("Profile name") }, singleLine = true) },
+        confirmButton = { TextButton(onClick = {
+            if (name.isNotBlank()) {
+                val p = UserProfile(UUID.randomUUID().toString(), name.trim())
+                save(profiles + p, p.id); activeId = p.id; name = ""; createDialog = false; page = "home"
+            }
+        }) { Text("Create") } },
+        dismissButton = { TextButton(onClick = { createDialog = false }) { Text("Cancel") } }
+    )
+    if (exitDialog) AlertDialog(
+        onDismissRequest = { exitDialog = false },
+        title = { Text("Pause quiz?") },
+        text = { Text("Your quiz will remain available on the home screen while the app stays open.") },
+        confirmButton = { TextButton(onClick = { exitDialog = false; page = "home" }) { Text("Pause quiz") } },
+        dismissButton = { TextButton(onClick = { exitDialog = false }) { Text("Continue") } }
+    )
 
-        if (!started) {
-            Text("Choose the number of verses", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                questionOptions.forEach { count ->
-                    val label = if (count == -1) "All" else count.toString()
-                    FilterChip(
-                        selected = selectedCount == count,
-                        onClick = { selectedCount = count },
-                        enabled = if (count == -1) verses.isNotEmpty() else verses.size >= count,
-                        label = { Text(label) }
-                    )
+    when (page) {
+        "profiles" -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("User profiles", style = MaterialTheme.typography.headlineMedium)
+            Text("Profiles and scores are stored locally on this device.")
+            profiles.forEach { p ->
+                OutlinedButton(onClick = { activeId = p.id; writeProfiles(context, profiles, p.id); page = "home" }, modifier = Modifier.fillMaxWidth()) {
+                    Text((if (p.id == activeId) "✓  " else "") + p.name)
                 }
             }
-            Text("${verses.size} verses available.")
-            Button(
-                onClick = {
-                    val amount = if (selectedCount == -1) verses.size else selectedCount
-                    questions = verses.shuffled().take(amount).map { verse ->
-                        QuizQuestion(verse, verse.variants.first())
-                    }
-                    index = 0
-                    remembered = 0
-                    forgotten = 0
-                    forgottenQuestions = emptyList()
-                    revealed = false
-                    finished = false
-                    started = true
-                },
-                enabled = verses.isNotEmpty() && (selectedCount == -1 || verses.size >= selectedCount)
-            ) {
-                Text("Start quiz")
+            Button(onClick = { createDialog = true }, modifier = Modifier.fillMaxWidth()) { Text("Create profile") }
+        }
+        "home" -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Bible Verse Memorization", style = MaterialTheme.typography.headlineMedium)
+            Spacer(Modifier.height(12.dp))
+            Text("Profile: " + (profile?.name ?: ""))
+            Spacer(Modifier.height(24.dp))
+            Button(onClick = { page = "sizes" }, modifier = Modifier.fillMaxWidth()) { Text("Start new quiz") }
+            if (questions.isNotEmpty() && index < questions.size) OutlinedButton(onClick = { page = "quiz" }, modifier = Modifier.fillMaxWidth()) { Text("Resume quiz (" + (index + 1) + "/" + questions.size + ")") }
+            OutlinedButton(onClick = { page = "stats" }, modifier = Modifier.fillMaxWidth()) { Text("Memory statistics") }
+            OutlinedButton(onClick = { page = "profiles" }, modifier = Modifier.fillMaxWidth()) { Text("Switch profile") }
+        }
+        "sizes" -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextButton(onClick = { page = "home" }) { Text("← Back") }
+            Text("Choose quiz size", style = MaterialTheme.typography.headlineSmall)
+            listOf(25, 50, 100, 500).forEach { n ->
+                Button(onClick = { size = n; page = "ranges" }, enabled = verses.size >= n, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (n == 500) "500 verses (all)" else n.toString() + " verses")
+                }
             }
-        } else if (finished) {
-            Text("Quiz completed!", style = MaterialTheme.typography.headlineSmall)
-            Text("Score: $remembered / ${questions.size}", style = MaterialTheme.typography.titleLarge)
-            Text("Remembered: $remembered")
-            Text("Forgot: $forgotten")
-
-            if (forgottenQuestions.isNotEmpty()) {
-                Text("Verses to review", style = MaterialTheme.typography.titleMedium)
-                forgottenQuestions.forEach { item ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(item.verse.reference, style = MaterialTheme.typography.titleMedium)
-                            Text(item.variant.translation, style = MaterialTheme.typography.labelMedium)
-                            Text(item.variant.text)
-                        }
+        }
+        "ranges" -> {
+            val starts = if (size == 500) listOf(1) else (1..500 step size).toList()
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextButton(onClick = { page = "sizes" }) { Text("← Back") }
+                Text("Choose numbered range", style = MaterialTheme.typography.headlineSmall)
+                starts.forEach { first ->
+                    Button(onClick = { start(first, size) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(first.toString() + "–" + (first + size - 1))
                     }
                 }
-            } else {
-                Text("Great work! You remembered every verse.")
             }
-            Button(onClick = { started = false }) {
-                Text("Back to menu")
-            }
-        } else if (current != null) {
-            Text("Question ${index + 1} of ${questions.size}")
-            Text("Remembered: $remembered    Forgot: $forgotten")
-            Text(current.variant.translation, style = MaterialTheme.typography.labelMedium)
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    current.variant.text,
-                    modifier = Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.bodyLarge
-                )
-            }
-
-            if (revealed) {
-                Text("Correct Bible reference:", style = MaterialTheme.typography.labelLarge)
-                Text(current.verse.reference, style = MaterialTheme.typography.headlineSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(
-                        onClick = {
-                            remembered++
-                            index++
-                            revealed = false
-                            if (index >= questions.size) finished = true
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Remembered")
+        }
+        "quiz" -> {
+            val current = questions.getOrNull(index)
+            Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 10.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { exitDialog = true }) { Text("← Back") }
+                    Text((index + 1).toString() + " / " + questions.size)
+                }
+                Text("Remember the Bible reference", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.weight(1f))
+                if (current != null) {
+                    Text(current.variant.translation, color = Color.LightGray, style = MaterialTheme.typography.labelMedium)
+                    Card(Modifier.fillMaxWidth().heightIn(max = 380.dp), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                        Text(current.variant.text, Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), color = Color.Black, style = MaterialTheme.typography.bodyLarge)
                     }
-                    OutlinedButton(
-                        onClick = {
-                            forgotten++
-                            forgottenQuestions = forgottenQuestions + current
-                            index++
-                            revealed = false
-                            if (index >= questions.size) finished = true
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Forgot")
+                    if (revealed) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("Correct Bible reference", color = Color.LightGray)
+                        Text(current.verse.reference, style = MaterialTheme.typography.headlineSmall)
                     }
                 }
-            } else {
-                Button(onClick = { revealed = true }) {
-                    Text("Reveal Answer")
+                Spacer(Modifier.weight(1f))
+                Text("Remembered: " + remembered + "     Forgot: " + forgotten, color = Color.LightGray)
+                Spacer(Modifier.height(10.dp))
+                if (!revealed) Button(onClick = { revealed = true }, Modifier.fillMaxWidth().height(54.dp)) { Text("Reveal Answer") }
+                else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = { answer(true) }, Modifier.weight(1f).height(54.dp)) { Text("Remembered") }
+                    OutlinedButton(onClick = { answer(false) }, Modifier.weight(1f).height(54.dp)) { Text("Forgot") }
                 }
+            }
+        }
+        "results" -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Quiz completed!", style = MaterialTheme.typography.headlineMedium)
+            Text("Range: " + range)
+            Text("Remembered: " + remembered)
+            Text("Forgot: " + forgotten)
+            Text("Accuracy: " + (if (questions.isEmpty()) 0 else remembered * 100 / questions.size) + "%")
+            Text("Verses to review", style = MaterialTheme.typography.titleMedium)
+            missed.forEach { q ->
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(q.verse.reference, color = Color.Black, style = MaterialTheme.typography.titleMedium)
+                        Text(q.variant.translation, color = Color.DarkGray)
+                        Text(q.variant.text, color = Color.Black)
+                    }
+                }
+            }
+            Button(onClick = { page = "home"; questions = emptyList() }, Modifier.fillMaxWidth()) { Text("Back to home") }
+            OutlinedButton(onClick = { page = "sizes" }, Modifier.fillMaxWidth()) { Text("Start another quiz") }
+        }
+        "stats" -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextButton(onClick = { page = "home" }) { Text("← Back") }
+            Text("Memory statistics", style = MaterialTheme.typography.headlineSmall)
+            Text("Profile: " + (profile?.name ?: ""))
+            val attempts = profile?.stats?.values?.sumOf { it.attempts } ?: 0
+            val good = profile?.stats?.values?.sumOf { it.remembered } ?: 0
+            Text("Overall accuracy: " + (if (attempts == 0) 0 else good * 100 / attempts) + "%")
+            Text("Total answers: " + attempts)
+            Text("Quiz history", style = MaterialTheme.typography.titleMedium)
+            profile?.history?.asReversed()?.take(30)?.forEach { r ->
+                Text(r.range + " • " + r.remembered + "/" + r.total + " remembered • " + (if (r.total == 0) 0 else r.remembered * 100 / r.total) + "%")
+            }
+            Text("Accuracy by numbered range", style = MaterialTheme.typography.titleMedium)
+            listOf(25, 50, 100, 500).forEach { n ->
+                val starts = if (n == 500) listOf(1) else (1..500 step n).toList()
+                starts.forEach { first ->
+                    val subset = profile?.stats?.filterKeys { it in first..(first + n - 1) }?.values ?: emptyList()
+                    val a = subset.sumOf { it.attempts }; val m = subset.sumOf { it.remembered }
+                    if (a > 0) Text(first.toString() + "–" + (first + n - 1) + ": " + (m * 100 / a) + "% (" + m + "/" + a + ")")
+                }
+            }
+            Text("Per-verse retention", style = MaterialTheme.typography.titleMedium)
+            profile?.stats?.toSortedMap()?.forEach { (id, s) ->
+                val v = verses.firstOrNull { it.id == id }
+                if (v != null) Text(v.reference + ": " + s.remembered + "/" + s.attempts + " remembered (" + (if (s.attempts == 0) 0 else s.remembered * 100 / s.attempts) + "%)")
             }
         }
     }
