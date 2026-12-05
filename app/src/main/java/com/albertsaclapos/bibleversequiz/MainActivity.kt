@@ -294,17 +294,22 @@ fun MemorizationApp(verses: List<Verse>) {
             val good = profile?.stats?.values?.sumOf { it.remembered } ?: 0
             Text("Overall accuracy: " + (if (attempts == 0) 0 else good * 100 / attempts) + "%")
             Text("Total answers: " + attempts)
-            Text("Quiz history", style = MaterialTheme.typography.titleMedium)
-            profile?.history?.asReversed()?.take(30)?.forEach { r ->
-                Text(r.range + " • " + r.remembered + "/" + r.total + " remembered • " + (if (r.total == 0) 0 else r.remembered * 100 / r.total) + "% • " + formatDuration(r.durationMillis))
-            }
             Text("Accuracy by numbered range", style = MaterialTheme.typography.titleMedium)
             listOf(25, 50, 100, 500).forEach { n ->
                 val starts = if (n == 500) listOf(1) else (1..500 step n).toList()
                 starts.forEach { first ->
+                    val range = first.toString() + "–" + (first + n - 1)
                     val subset = profile?.stats?.filterKeys { it in first..(first + n - 1) }?.values ?: emptyList()
-                    val a = subset.sumOf { it.attempts }; val m = subset.sumOf { it.remembered }
-                    if (a > 0) Text(first.toString() + "–" + (first + n - 1) + ": " + (m * 100 / a) + "% (" + m + "/" + a + ")")
+                    val attempted = subset.sumOf { it.attempts }
+                    val correct = subset.sumOf { it.remembered }.coerceAtMost(n)
+                    val fastest = profile?.history
+                        ?.filter { it.range == range && it.durationMillis > 0L }
+                        ?.minOfOrNull { it.durationMillis }
+                    if (attempted > 0) {
+                        val accuracy = correct * 100 / n
+                        val fastestText = fastest?.let { " • Fastest: " + formatDuration(it) } ?: " • Fastest: —"
+                        Text(range + ": " + accuracy + "% (" + correct + "/" + n + ")" + fastestText)
+                    }
                 }
             }
         }
