@@ -301,7 +301,7 @@ fun MemorizationApp(verses: List<Verse>) {
                     val range = first.toString() + "–" + (first + n - 1)
                     val subset = profile?.stats?.filterKeys { it in first..(first + n - 1) }?.values ?: emptyList()
                     val attempted = subset.sumOf { it.attempts }
-                    val correct = subset.sumOf { it.remembered }.coerceAtMost(n)
+                    val correct = subset.count { it.remembered > 0 }
                     val fastest = profile?.history
                         ?.filter { it.range == range && it.durationMillis > 0L }
                         ?.minOfOrNull { it.durationMillis }
